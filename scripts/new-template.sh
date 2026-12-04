@@ -28,6 +28,8 @@ err()    { echo -e "  ${RED}✗${NC} $*" >&2; }
 die()    { err "$*"; exit 1; }
 header() { echo -e "\n${BOLD}$*${NC}\n"; }
 
+trap 'rc=$?; err "Unexpected failure at line $LINENO (exit code: $rc)"; exit "$rc"' ERR
+
 # Setup New Template Wizard Prompt
 prompt_text() {
     local label="$1" default="$2" result
@@ -75,7 +77,7 @@ prompt_confirm() {
 # Deputized
 check_deps() {
     local missing=()
-    for cmd in wget qm pvesm qemu-img envsubst sha256sum jq doppler openssl; do
+    for cmd in wget qm pvesm qemu-img envsubst sha256sum sha512sum jq doppler openssl; do
         command -v "$cmd" &>/dev/null || missing+=("$cmd")
     done
 
@@ -199,54 +201,65 @@ CLOUD_IMAGE_CACHE="/var/tmp/cloud-images"
 mkdir -p "$CLOUD_IMAGE_CACHE"
 
 case "$CODENAME" in
-    bookworm) CODENAME_VERSION="12" ;;
-    trixie)   CODENAME_VERSION="13" ;;
+  bookworm) CODENAME_VERSION="12" ;;
+  trixie)   CODENAME_VERSION="13" ;;
 esac
 
 case "$DISTRO" in
-    ubuntu)
-        IMG="${CODENAME}-server-cloudimg-amd64.img"
-        BASE_URL="https://cloud-images.ubuntu.com/${CODENAME}/current"
-        ;;
-    debian)
-        IMG="debian-${CODENAME_VERSION}-generic-amd64.qcow2"
-        BASE_URL="https://cloud.debian.org/images/cloud/${CODENAME}/latest"
-        ;;
-    *)
-        die "Cloud image support for '$DISTRO' is not yet implemented"
-        ;;
+  ubuntu)
+    IMG="${CODENAME}-server-cloudimg-amd64.img"
+    BASE_URL="https://cloud-images.ubuntu.com/${CODENAME}/current"
+    CHECKSUM_FILE="SHA256SUMS"
+    CHECKSUM_CMD="sha256sum"
+    ;;
+  debian)
+    IMG="debian-${CODENAME_VERSION}-generic-amd64.qcow2"
+    BASE_URL="https://cloud.debian.org/images/cloud/${CODENAME}/latest"
+    CHECKSUM_FILE="SHA512SUMS"
+    CHECKSUM_CMD="sha512sum"
+    ;;
+  *)
+    die "Cloud image support for '$DISTRO' is not yet implemented"
+    ;;
 esac
 
 CACHED_IMG="$CLOUD_IMAGE_CACHE/$IMG"
 
-info "Fetching checksum..."
-EXPECTED_SHA=$(wget -qO- "$BASE_URL/SHA256SUMS" | awk -v img="$IMG" '$2 == img || $2 == "*"img {print $1; exit}')
+info "Fetching checksum (${CHECKSUM_FILE})..."
+
+wget -nv "$BASE_URL/$CHECKSUM_FILE" -O "$WORK_DIR/$CHECKSUM_FILE" \
+  || die "Failed to download $BASE_URL/$CHECKSUM_FILE"
+
+EXPECTED_SHA=$(awk -v img="$IMG" \
+  '$2 == img || $2 == "*"img {print $1; exit}' \
+  "$WORK_DIR/$CHECKSUM_FILE")
+
 [ -z "$EXPECTED_SHA" ] && die "Could not find checksum for $IMG"
 
 download_image() {
-    info "Downloading $IMG..."
-    wget -q --show-progress "$BASE_URL/$IMG" -O "$CACHED_IMG"
+  info "Downloading $IMG..."
+  wget -q --show-progress "$BASE_URL/$IMG" -O "$CACHED_IMG"
 }
 
 verify_image() {
-    sha256sum "$CACHED_IMG" | awk '{print $1}'
+  "$CHECKSUM_CMD" "$CACHED_IMG" | awk '{print $1}'
 }
 
 # Download or verify existing
 if [ -f "$CACHED_IMG" ]; then
-    info "Cached image found, verifying..."
-    ACTUAL_SHA=$(verify_image)
-    if [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]; then
-        warn "Stale image, re-downloading..."
-        rm -f "$CACHED_IMG"
-        download_image
-        ACTUAL_SHA=$(verify_image)
-        [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ] && die "Checksum failed after re-download"
-    fi
-else
+  info "Cached image found, verifying..."
+  ACTUAL_SHA=$(verify_image)
+  if [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]; then
+    warn "Stale image, re-downloading..."
+    rm -f "$CACHED_IMG"
     download_image
     ACTUAL_SHA=$(verify_image)
-    [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ] && die "Checksum verification failed"
+    [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ] && die "Checksum failed after re-download"
+  fi
+else
+  download_image
+  ACTUAL_SHA=$(verify_image)
+  [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ] && die "Checksum verification failed"
 fi
 ok "Image verified ($IMG)"
 
