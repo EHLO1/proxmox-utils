@@ -1,0 +1,38 @@
+[
+  {
+    "id": "compose-stop",
+    "execute-command": "/usr/local/libexec/webhook/docker-compose-hook.sh",
+    "http-methods": ["POST"],
+    "include-command-output-in-response": true,
+    "include-command-output-in-response-on-error": true,
+    "pass-arguments-to-command": [
+      {"source": "string", "name": "pre"},
+      {"source": "header", "name": "X-Compose-Project"},
+      {"source": "payload", "name": "jobId"}
+    ],
+    "trigger-rule-mismatch-http-response-code": 403,
+    "trigger-rule": {"match": {
+      "type": "value",
+      "value": "${ZEROBYTE_HOOK_SECRET}",
+      "parameter": {"source": "header", "name": "X-Zerobyte-Hook-Secret"}
+    }}
+  },
+  {
+    "id": "compose-start",
+    "execute-command": "/usr/local/libexec/webhook/docker-compose-hook.sh",
+    "http-methods": ["POST"],
+    "include-command-output-in-response": true,
+    "include-command-output-in-response-on-error": true,
+    "pass-arguments-to-command": [
+      {"source": "string", "name": "post"},
+      {"source": "header", "name": "X-Compose-Project"},
+      {"source": "payload", "name": "jobId"}
+    ],
+    "trigger-rule-mismatch-http-response-code": 403,
+    "trigger-rule": {"match": {
+      "type": "value",
+      "value": "${ZEROBYTE_HOOK_SECRET}",
+      "parameter": {"source": "header", "name": "X-Zerobyte-Hook-Secret"}
+    }}
+  }
+]

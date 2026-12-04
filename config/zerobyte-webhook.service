@@ -1,0 +1,17 @@
+[Unit]
+Description=Zerobyte Docker Compose Pre/Post-Backup Notifications
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/webhook -hooks /etc/webhook/zerobyte.json -ip 127.0.0.1 -port 9000 -http-methods POST
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+StateDirectory=zerobyte-compose
+StateDirectoryMode=0700
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

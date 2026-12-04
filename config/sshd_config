@@ -1,0 +1,81 @@
+# Supported HostKey algorithms by order of preference.
+HostKey /etc/ssh/ssh_host_ed25519_key
+HostKey /etc/ssh/ssh_host_rsa_key
+HostKey /etc/ssh/ssh_host_ecdsa_key
+
+#-[ Ciphers and keying
+KexAlgorithms curve25519-sha256@libssh.org,ecdh-sha2-nistp521,ecdh-sha2-nistp384,ecdh-sha2-nistp256,diffie-hellman-group-exchange-sha256
+
+Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr
+
+MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-512,hmac-sha2-256,umac-128@openssh.com
+
+#-[ SSH Listen Settings
+Port 22
+AddressFamily any
+ListenAddress 0.0.0.0
+
+#-[ Logging
+# LogLevel VERBOSE logs user's key fingerprint on login. 
+# Allows a clear audit track of which key was used to log in.
+LogLevel VERBOSE
+
+# Log sftp level file access (read/write/etc.) that would not be easily logged otherwise.
+Subsystem sftp internal-sftp -f AUTHPRIV -l INF
+
+#-[ Authentication
+# Disable Password-based Logins
+PubkeyAuthentication yes
+AuthenticationMethods publickey
+# FUTURE: Change to yes and add ',keyboard-interactive:pam' to Authentication Methods above
+KbdInteractiveAuthentication no
+
+# Set this to 'yes' to enable PAM authentication, account processing,
+# and session processing. If this is enabled, PAM authentication will be
+# allowed through the KbdInteractiveAuthentication and
+# PasswordAuthentication.  Depending on your PAM configuration, PAM
+# authentication via KbdInteractiveAuthentication may bypass the setting of
+# "PermitRootLogin prohibit-password".
+# If you just want the PAM account and session checks to run without PAM
+# authentication, then enable this but set PasswordAuthentication and
+# KbdInteractiveAuthentication to 'no'.
+UsePAM yes
+
+# Disable Root Login via SSH
+PermitRootLogin no
+
+# Disable tunneled clear text passwords
+PasswordAuthentication no
+
+# Don't allow empty passwords
+PermitEmptyPasswords no
+
+# Don't allow .rhosts or /etc/hosts.equiv
+HostbasedAuthentication no
+
+# Don't read user ~/.rhosts and ~/.shosts files
+IgnoreRhosts yes
+
+# Login Attempts
+LoginGraceTime 30
+MaxAuthTries 2
+MaxSessions 3
+
+# Additional Settings
+AllowAgentForwarding no
+AllowTcpForwarding no
+AllowStreamLocalForwarding no
+GatewayPorts no
+X11Forwarding no
+PrintMotd no
+TCPKeepAlive no
+PermitUserEnvironment no
+Compression yes
+ClientAliveInterval 15
+ClientAliveCountMax 3
+UseDNS yes
+MaxStartups 10:30:60
+PermitTunnel no
+
+#-[ Authorization
+AllowGroups sshusers

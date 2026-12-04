@@ -1,31 +1,23 @@
 #!/bin/bash
-set -eo pipefail
+set -Eeuo pipefail
 
 # ============================================================
 # Proxmox VM Template Builder
 # ============================================================
-# Creates cloud-init enabled VM templates from Ubuntu cloud
-# images. Fetches cloud-config templates from a git repo and
-# substitutes environment-specific values via envsubst.
-#
-# Cloud-config templates live in your git repo under:
-#   cloud-config/<purpose>.yml
-#
-# Usage:
-#   ./new-template.sh
-#   CLOUD_CONFIG_REPO=https://raw.githubusercontent.com/you/infra/main ./new-template.sh
+# Creates VM Templates for use with Proxmox VE. Ubuntu Server 22.04+ and Debian 12+ Support.
 # ============================================================
 
+# Requires Doppler Secrets Manager CLI
+# See: https://docs.doppler.com/docs/install-cli
+
 # --- Configuration -----------------------------------------------------------
-# Raw content base URL for your git repo (no trailing slash)
-# Override via environment or edit this default
-CLOUD_CONFIG_REPO="${CLOUD_CONFIG_REPO:-https://raw.githubusercontent.com/EHLO1/proxmox-utils/main}"
+WORK_DIR=$(mktemp -d)
+trap 'rm -rf "$WORK_DIR"' EXIT
 
-WORK_DIR="/tmp/pve-template-builder"
 SNIPPET_DIR="/var/lib/vz/snippets"
-DISK_SIZE="40G"
+DISK_SIZE="20G"
 
-# Flair for Days 
+# Logging Flair
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 CYAN='\033[0;36m'; BOLD='\033[1m'; NC='\033[0m'
 
@@ -36,7 +28,7 @@ err()    { echo -e "  ${RED}✗${NC} $*" >&2; }
 die()    { err "$*"; exit 1; }
 header() { echo -e "\n${BOLD}$*${NC}\n"; }
 
-# Helping Me Help You
+# Setup New Template Wizard Prompt
 prompt_text() {
     local label="$1" default="$2" result
     if [ -n "$default" ]; then
@@ -80,40 +72,15 @@ prompt_confirm() {
     [[ ! "$yn" =~ ^[Nn] ]]
 }
 
-read_pubkey() {
-    local label="$1" default="$2" path
-
-    if [ -n "$default" ] && [ -f "$default" ]; then
-        read -rp "  ${label} [${default}]: " path
-        path="${path:-$default}"
-    else
-        if [ -n "$default" ]; then
-            warn "Default not found: $default"
-        fi
-        read -rp "  ${label}: " path
-        [ -z "$path" ] && die "SSH public key path is required"
-    fi
-
-    [ ! -f "$path" ] && die "File not found: $path"
-
-    local key
-    key=$(<"$path")
-
-    echo "$key" | grep -qE '^ssh-(ed25519|rsa|ecdsa)' \
-        || die "Doesn't look like an SSH public key: $path"
-
-    echo "$key"
-}
-
 # Deputized
 check_deps() {
     local missing=()
-    for cmd in wget qm pvesm qemu-img envsubst sha256sum; do
+    for cmd in wget qm pvesm qemu-img envsubst sha256sum jq doppler openssl; do
         command -v "$cmd" &>/dev/null || missing+=("$cmd")
     done
 
     if [ ${#missing[@]} -gt 0 ]; then
-        die "Missing: ${missing[*]}  (apt-get install -y wget qemu-utils gettext-base)"
+        die "Missing: ${missing[*]}. Please install, then re-run this script."
     fi
 }
 
@@ -123,15 +90,8 @@ if [[ "${1:-}" =~ ^(-h|--help)$ ]]; then
 Proxmox VM Template Builder
 
 Usage: ./new-template.sh
+All values are collected interactively.
 
-Environment variables:
-  CLOUD_CONFIG_REPO   Raw git URL for cloud-config templates
-                      e.g. https://raw.githubusercontent.com/user/repo/main
-
-  Templates are expected at: <REPO>/cloud-config/<purpose>.yml
-  If CLOUD_CONFIG_REPO is unset, a generic cloud-config is generated inline.
-
-  All other values are collected interactively.
 USAGE
     exit 0
 fi
@@ -141,10 +101,13 @@ fi
 # ==============================================================================
 check_deps
 
+USER_SSH_PUBKEY=$(doppler secrets get -p homelab -c internal_proxmox USER_SSH_PUBKEY --plain)
+N8N_SSH_PUBKEY=$(doppler secrets get -p homelab -c internal_proxmox N8N_SSH_PUBKEY --plain)
+
 header "═══ Proxmox VM Template Builder ═══"
 
 # Choose a Distro and Codename or Version
-DISTRO=$(prompt_select "Distribution" "ubuntu")
+DISTRO=$(prompt_select "Distribution" "debian" "ubuntu")
 
 case "$DISTRO" in
     ubuntu)
@@ -154,10 +117,10 @@ case "$DISTRO" in
             "jammy (22.04 LTS)")
         CODENAME="${CODENAME%% *}"
         ;;
-    # debian)
-    #     CODENAME=$(prompt_select "Release" "trixie (13)" "bookworm (12)")
-    #     CODENAME="${CODENAME%% *}"
-    #     ;;
+    debian)
+        CODENAME=$(prompt_select "Release" "trixie (13)" "bookworm (12)")
+        CODENAME="${CODENAME%% *}"
+        ;;
 esac
 
 # It's 42
@@ -206,19 +169,12 @@ header "Cloud-Init"
 
 USERNAME=$(prompt_text "Primary username (uid 1000)" "")
 
-echo ""
-info "SSH public keys"
-USER_SSH_PUBKEY="$HOME/.ssh/id_ed25519.pub"
-ok "User key loaded"
-ANSIBLE_SSH_PUBKEY=$(read_pubkey "Ansible public key" "$HOME/.ssh/id_ansible.pub")
-ok "Ansible key loaded"
-
 TIMEZONE=$(cat /etc/timezone 2>/dev/null || echo "UTC")
 LOCALE="${LANG:-en_US.UTF-8}"
 ok "Timezone: $TIMEZONE (from host)"
 ok "Locale:   $LOCALE (from host)"
 
-# LGTM
+# Pre-Build Confirmation Check
 TEMPLATE_NAME="$DISTRO-$CODENAME-$PURPOSE-template"
 SNIPPET_NAME="$DISTRO-$CODENAME-$PURPOSE.yml"
 
@@ -239,40 +195,50 @@ prompt_confirm "Proceed?" || die "Aborted"
 # If this were AC/DC, there'd be thunder
 header "Cloud Image"
 
-mkdir -p "$WORK_DIR"
-cd "$WORK_DIR"
+CLOUD_IMAGE_CACHE="/var/tmp/cloud-images"
+mkdir -p "$CLOUD_IMAGE_CACHE"
+
+case "$CODENAME" in
+    bookworm) CODENAME_VERSION="12" ;;
+    trixie)   CODENAME_VERSION="13" ;;
+esac
 
 case "$DISTRO" in
     ubuntu)
         IMG="${CODENAME}-server-cloudimg-amd64.img"
         BASE_URL="https://cloud-images.ubuntu.com/${CODENAME}/current"
         ;;
-    # Future distros. Maybe one day.
+    debian)
+        IMG="debian-${CODENAME_VERSION}-generic-amd64.qcow2"
+        BASE_URL="https://cloud.debian.org/images/cloud/${CODENAME}/latest"
+        ;;
     *)
         die "Cloud image support for '$DISTRO' is not yet implemented"
         ;;
 esac
 
+CACHED_IMG="$CLOUD_IMAGE_CACHE/$IMG"
+
 info "Fetching checksum..."
-EXPECTED_SHA=$(wget -qO- "$BASE_URL/SHA256SUMS" | awk "/$IMG/"'{print $1}')
+EXPECTED_SHA=$(wget -qO- "$BASE_URL/SHA256SUMS" | awk -v img="$IMG" '$2 == img || $2 == "*"img {print $1; exit}')
 [ -z "$EXPECTED_SHA" ] && die "Could not find checksum for $IMG"
 
 download_image() {
     info "Downloading $IMG..."
-    wget -q --show-progress "$BASE_URL/$IMG" -O "$IMG"
+    wget -q --show-progress "$BASE_URL/$IMG" -O "$CACHED_IMG"
 }
 
 verify_image() {
-    sha256sum "$IMG" | awk '{print $1}'
+    sha256sum "$CACHED_IMG" | awk '{print $1}'
 }
 
 # Download or verify existing
-if [ -f "$IMG" ]; then
+if [ -f "$CACHED_IMG" ]; then
     info "Cached image found, verifying..."
     ACTUAL_SHA=$(verify_image)
     if [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]; then
         warn "Stale image, re-downloading..."
-        rm -f "$IMG"
+        rm -f "$CACHED_IMG"
         download_image
         ACTUAL_SHA=$(verify_image)
         [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ] && die "Checksum failed after re-download"
@@ -284,57 +250,44 @@ else
 fi
 ok "Image verified ($IMG)"
 
-# Resize
-RESIZED_IMG="${IMG%.img}-resized.img"
+# Resize Image
+EXT="${IMG##*.}"
+BASE="${IMG%.*}"
+RESIZED_IMG="${WORK_DIR}/${BASE}-resized.${EXT}"
+
 info "Creating resized copy (${DISK_SIZE})..."
-cp "$IMG" "$RESIZED_IMG"
+cp "$CACHED_IMG" "$RESIZED_IMG"
 qemu-img resize "$RESIZED_IMG" "$DISK_SIZE" &>/dev/null
 ok "Image resized"
 
-# Technically smoke rings are
+# Create/Render the Cloud-Init Config
 header "Cloud-Config"
-
-export USERNAME USER_SSH_PUBKEY ANSIBLE_SSH_PUBKEY TIMEZONE LOCALE
-ENVSUBST_VARS='${USERNAME} ${USER_SSH_PUBKEY} ${ANSIBLE_SSH_PUBKEY} ${TIMEZONE} ${LOCALE}'
 
 mkdir -p "$SNIPPET_DIR"
 
-if [ -n "$CLOUD_CONFIG_REPO" ]; then
-    TEMPLATE_URL="$CLOUD_CONFIG_REPO/cloud-config/$PURPOSE.yml"
-    info "Fetching template: cloud-config/$PURPOSE.yml"
+export N8N_SSH_PUBKEY TIMEZONE LOCALE
+ENVSUBST_VARS='${N8N_SSH_PUBKEY} ${TIMEZONE} ${LOCALE}'
 
-    if wget -qO- "$TEMPLATE_URL" | envsubst "$ENVSUBST_VARS" | tee "$SNIPPET_DIR/$SNIPPET_NAME" >/dev/null; then
-        ok "Template fetched and rendered"
-    else
-        die "Failed to fetch cloud-config/$PURPOSE.yml from repo"
-    fi
-else
-    warn "CLOUD_CONFIG_REPO not set: Generating generic inline..."
-    info "Set CLOUD_CONFIG_REPO if you'd rather use your own template... with purpose... and gusto"
-
-    cat <<'TMPL' | envsubst "$ENVSUBST_VARS" | tee "$SNIPPET_DIR/$SNIPPET_NAME" >/dev/null
+cat <<'TMPL' | envsubst "$ENVSUBST_VARS" | tee "$SNIPPET_DIR/$SNIPPET_NAME" >/dev/null
 #cloud-config
 timezone: ${TIMEZONE}
 locale: ${LOCALE}
 
 users:
-  - name: ansible
+  - name: n8n
     system: true
     shell: /bin/bash
     sudo: ALL=(ALL) NOPASSWD:ALL
     ssh_authorized_keys:
-      - ${ANSIBLE_SSH_PUBKEY}
+      - ${N8N_SSH_PUBKEY}
 
 runcmd:
   - apt-get update
   - apt-get install -y qemu-guest-agent
-  - systemctl enable ssh
   - reboot
 TMPL
-    ok "Inline cloud-config generated"
-fi
 
-ok "Written to $SNIPPET_DIR/$SNIPPET_NAME"
+ok "Cloud-Init written to $SNIPPET_DIR/$SNIPPET_NAME"
 
 # *Popsicle Sticks Not Included
 header "Building Template"
@@ -358,16 +311,18 @@ info "Importing disk..."
 qm importdisk "$VMID" "$RESIZED_IMG" "$STORAGE" &>/dev/null
 
 info "Configuring hardware..."
-qm set "$VMID" --scsihw virtio-scsi-pci --virtio0 "$STORAGE:vm-$VMID-disk-1,discard=on"
-qm set "$VMID" --boot order=virtio0
+qm set "$VMID" --scsihw virtio-scsi-pci --scsi0 "$STORAGE:vm-$VMID-disk-1,discard=on"
+qm set "$VMID" --boot order=scsi0
 qm set "$VMID" --scsi1 "$STORAGE:cloudinit"
 
 info "Applying cloud-init config..."
 qm set "$VMID" --cicustom "vendor=local:snippets/$SNIPPET_NAME"
 qm set "$VMID" --tags "$DISTRO,$CODENAME,$PURPOSE,cloudinit"
 qm set "$VMID" --ciuser "$USERNAME"
-qm set "$VMID" --cipassword $(openssl passwd -6 $CLEARTEXT_PASSWORD)
-qm set "$VMID" --sshkeys "$USER_SSH_PUBKEY"
+HASHED_PW=$(doppler secrets get USER_PASSWORD -p homelab -c internal-proxmox --plain | openssl passwd -6 -stdin)
+qm set "$VMID" --cipassword "$HASHED_PW"
+unset HASHED_PW
+qm set "$VMID" --sshkeys <(echo "${USER_SSH_PUBKEY}")
 qm set "$VMID" --ipconfig0 ip=dhcp
 
 info "Converting to template..."
