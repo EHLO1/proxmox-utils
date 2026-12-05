@@ -297,7 +297,6 @@ users:
 runcmd:
   - apt-get update
   - apt-get install -y qemu-guest-agent
-  - reboot
 TMPL
 
 ok "Cloud-Init written to $SNIPPET_DIR/$SNIPPET_NAME"
@@ -332,7 +331,7 @@ info "Applying cloud-init config..."
 qm set "$VMID" --cicustom "vendor=local:snippets/$SNIPPET_NAME"
 qm set "$VMID" --tags "$DISTRO,$CODENAME,$PURPOSE,cloudinit"
 qm set "$VMID" --ciuser "$USERNAME"
-HASHED_PW=$(doppler secrets get USER_PASSWORD -p homelab -c internal-proxmox --plain | openssl passwd -6 -stdin)
+HASHED_PW=$(doppler secrets get USER_PASSWORD -p homelab -c internal_proxmox --plain | openssl passwd -6 -stdin)
 qm set "$VMID" --cipassword "$HASHED_PW"
 unset HASHED_PW
 qm set "$VMID" --sshkeys <(echo "${USER_SSH_PUBKEY}")

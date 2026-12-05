@@ -128,8 +128,8 @@ done
 # Prompt for Hostname
 while true; do
     VM_HOSTNAME=$(prompt_text "New VM Hostname (short)" "")
-    if [[ ! "$VM_HOSTNAME" =~ ^[a-z0-9]+$ ]]; then
-        warn "Lowercase letters and numbers only (a-z, 0-9)"
+    if [[ ! "$VM_HOSTNAME" =~ ^[a-z0-9-]+$ ]]; then
+        warn "Lowercase letters, numbers, and '-' only (a-z, 0-9)"
         continue
     elif [ ${#VM_HOSTNAME} -gt 15 ]; then
         warn "Must be 15 characters or fewer (got ${#VM_HOSTNAME})"
@@ -246,8 +246,7 @@ deadline=$((SECONDS+1200))
 until guest_ok 15 -- /bin/sh -c '
   [ -f /var/lib/cloud/instance/boot-finished ] &&
   [ ! -f /run/systemd/shutdown/scheduled ] &&
-  cloud-init status | grep -q "status: done" &&
-  [ "$(last -x reboot | grep -c "^reboot")" -ge 2 ]
+  cloud-init status | grep -qE "status: (done|degraded)"
 '; do
   (( SECONDS < deadline )) || die 'Guest not ready; inspect cloud-init-output.log'
   sleep 8
