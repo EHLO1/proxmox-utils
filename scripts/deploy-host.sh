@@ -252,6 +252,8 @@ until guest_ok 15 -- /bin/sh -c '
   sleep 8
 done
 
+ok "Cloud-init complete. Pushing configs..."
+
 # Begin Post Cloud-Init Config
 guest_push() {
   local src=$1 dst=$2 mode=${3:-0644} result
@@ -307,11 +309,19 @@ rm -f "$SECRETS_FILE"
 guest_push "$SCRIPTS_DIR/${DISTRO:-debian}/post-install.sh" "/tmp/deploy/post-install.sh" 0700 || die "Failed to copy post-install.sh"
 
 # Run post-install.sh on Guest
-guest_ok 1200 -- /bin/bash -c '
-  /tmp/deploy/post-install.sh
+info "Running post-install.sh on guest..."
+result=$(timeout 1220 qm guest exec "$VMID" --timeout 1200 -- /bin/bash -c '
+  /tmp/deploy/post-install.sh > /var/log/post-install.log 2>&1
   rc=$?
   rm -rf /tmp/deploy
+  tail -n 40 /var/log/post-install.log
   exit "$rc"
-' || die "post-install.sh failed on guest"
+' 2>/dev/null) || die "qm guest exec timed out or failed"
+
+if ! printf '%s' "$result" | jq -e '.exited == 1 and .exitcode == 0' >/dev/null 2>&1; then
+  err "post-install.sh failed on guest. Last 40 lines of /var/log/post-install.log:"
+  printf '%s' "$result" | jq -r '."out-data" // ."err-data" // "No output captured"' >&2
+  exit 1
+fi
 
 ok "Deployed new VM $VM_HOSTNAME ($VMID) from template $TEMPLATE_NAME successfully!"

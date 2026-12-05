@@ -297,6 +297,13 @@ users:
 runcmd:
   - apt-get update
   - apt-get install -y qemu-guest-agent
+
+power_state:
+  mode: reboot
+  delay: now
+  message: "Cloud-init completed. Rebooting VM."
+  timeout: 120
+  condition: true
 TMPL
 
 ok "Cloud-Init written to $SNIPPET_DIR/$SNIPPET_NAME"
