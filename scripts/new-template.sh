@@ -104,7 +104,6 @@ fi
 check_deps
 
 USER_SSH_PUBKEY=$(doppler secrets get -p homelab -c internal_proxmox USER_SSH_PUBKEY --plain)
-N8N_SSH_PUBKEY=$(doppler secrets get -p homelab -c internal_proxmox N8N_SSH_PUBKEY --plain)
 
 header "═══ Proxmox VM Template Builder ═══"
 
@@ -285,14 +284,6 @@ cat <<'TMPL' | envsubst "$ENVSUBST_VARS" | tee "$SNIPPET_DIR/$SNIPPET_NAME" >/de
 #cloud-config
 timezone: ${TIMEZONE}
 locale: ${LOCALE}
-
-users:
-  - name: n8n
-    system: true
-    shell: /bin/bash
-    sudo: ALL=(ALL) NOPASSWD:ALL
-    ssh_authorized_keys:
-      - ${N8N_SSH_PUBKEY}
 
 runcmd:
   - apt-get update

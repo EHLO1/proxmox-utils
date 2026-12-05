@@ -2,6 +2,9 @@
 set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
+export HOME=/root
+export USER=root
+
 apt_opts=(
   -o DPkg::Lock::Timeout=120
   -o Dpkg::Options::="--force-confdef"
@@ -106,7 +109,20 @@ if [[ "${ZEROBYTE:-}" == "1" ]]; then
   )
 fi
 
-# Add users to groups
+# Create users and add to groups
+if ! id n8n &>/dev/null; then
+  useradd --system --create-home --home-dir /home/n8n --shell /bin/bash n8n
+fi
+
+install -d -m 0700 -o n8n -g n8n /home/n8n/.ssh
+printf '%s\n' "$N8N_SSH_PUBKEY" > /home/n8n/.ssh/authorized_keys
+chown n8n:n8n /home/n8n/.ssh/authorized_keys
+chmod 0600 /home/n8n/.ssh/authorized_keys
+
+printf 'n8n ALL=(ALL) NOPASSWD:ALL\n' > /etc/sudoers.d/n8n
+chmod 0440 /etc/sudoers.d/n8n
+visudo -cf /etc/sudoers.d/n8n
+
 groupadd -f sshusers
 usermod -aG docker,sshusers "$(id -un 1000)"
 usermod -aG sshusers n8n

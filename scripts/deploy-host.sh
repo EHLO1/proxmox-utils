@@ -282,6 +282,8 @@ doppler run -p homelab -c internal_proxmox -- bash -c '
   umask 077
   : > "$SECRETS_FILE"
 
+  printf "N8N_SSH_PUBKEY=%q\n" "$N8N_SSH_PUBKEY" >> "$SECRETS_FILE"
+
   if [[ "${ZEROBYTE:-}" == "1" ]]; then
     printf "ZEROBYTE=1\n" >> "$SECRETS_FILE"
     printf "ZEROBYTE_HOOK_SECRET=%q\n" "$ZEROBYTE_HOOK_SECRET" >> "$SECRETS_FILE"
