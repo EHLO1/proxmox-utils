@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Manages docker containers using compose labels.
+# Manages docker containers with docker compose labels.
 set -Eeuo pipefail
 umask 077
 
@@ -23,10 +23,26 @@ if [[ $phase != recover ]]; then
   [[ $job =~ ^[A-Za-z0-9_-]{1,200}$ ]] || fail 'Missing or invalid backup job ID'
 fi
 
-root=/srv/docker
-dir=$root/$project
-[[ -d $dir && $(realpath -e -- "$dir") == "$dir" ]] \
-  || fail 'Project directory missing or not canonical'
+# --- Multi-Root Directory Allowlist ---
+allowed_roots=(/srv/docker /etc/komodo/stacks)
+allowed_dirs=()
+
+for root in "${allowed_roots[@]}"; do
+  candidate="$root/$project"
+  if [[ -d $candidate && $(realpath -e -- "$candidate") == "$candidate" ]]; then
+    allowed_dirs+=("$candidate")
+  fi
+done
+
+(( ${#allowed_dirs[@]} > 0 )) || fail 'Project directory missing or not canonical'
+
+is_allowed_dir() {
+  local target=$1 d
+  for d in "${allowed_dirs[@]}"; do
+    [[ $d == "$target" ]] && return 0
+  done
+  return 1
+}
 
 # --- State Directory & Per-Project Lock ---
 state_dir=/var/lib/zerobyte-compose
@@ -81,6 +97,9 @@ restore() {
   local snapshot listed after
   local -a ids=() stopped=()
 
+  dir=$(jq -r '.directory // empty' "$state")
+  is_allowed_dir "$dir" || fail 'Recorded directory not in allowlist or missing'
+
   # Validate state before using any recorded ID as a command argument.
   jq -e --arg p "$project" --arg d "$dir" '
     type == "object" and .project == $p and .directory == $d and
@@ -133,6 +152,11 @@ fi
 [[ ! -e $state ]] || fail 'Unfinished backup cycle; recover before another pre-hook'
 
 snapshot=$(project_snapshot) || fail 'Cannot list project containers'
+
+dir=$(jq -r '[.[].labels["com.docker.compose.project.working_dir"]] | unique | if length == 1 then .[0] else empty end' <<<"$snapshot")
+[[ -n $dir ]] || fail 'Project containers have missing or mixed working directories'
+is_allowed_dir "$dir" || fail 'Project working directory not in allowlist'
+
 validate <<<"$snapshot" || fail 'Project label collision or working directory mismatch'
 jq -e 'length > 0 and all(.[]; (.state.Paused or .state.Restarting or .state.Dead) | not)' <<<"$snapshot" >/dev/null \
   || fail 'No project containers, or container paused, restarting or dead'
