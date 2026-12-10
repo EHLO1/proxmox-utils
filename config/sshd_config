@@ -21,7 +21,7 @@ ListenAddress 0.0.0.0
 LogLevel VERBOSE
 
 # Log sftp level file access (read/write/etc.) that would not be easily logged otherwise.
-Subsystem sftp internal-sftp -f AUTHPRIV -l INF
+Subsystem sftp internal-sftp -f AUTHPRIV -l INFO
 
 #-[ Authentication
 # Disable Password-based Logins
