@@ -24,7 +24,7 @@ if [[ $phase != recover ]]; then
 fi
 
 # --- Multi-Root Directory Allowlist ---
-allowed_roots=(/srv/docker /etc/komodo/stacks /etc/komodo/repos/app-stacks/docker)
+allowed_roots=(/srv/docker /etc/komodo/stacks /etc/komodo/repos/app-stacks/docker /etc/komodo/repos/netbird)
 allowed_dirs=()
 
 for root in "${allowed_roots[@]}"; do
